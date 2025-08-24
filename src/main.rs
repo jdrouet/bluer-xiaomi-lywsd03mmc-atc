@@ -258,40 +258,36 @@ impl Runner {
             .context("unable to set discovery filter")?;
         tracing::info!("preparing reader");
         let mut events = self.adapter.discover_devices_with_changes().await?;
-        while !self.cancel.is_cancelled() {
-            if let Some(event) = events.next().await {
-                match event {
-                    AdapterEvent::DeviceAdded(address) => {
-                        let span = tracing::info_span!(
-                            parent: None,
-                            "device-added",
-                            device.address = address.to_string(),
-                            device.name = Empty,
-                            otel.status_code = Empty,
-                            error.message = Empty,
-                            error.stacktrace = Empty,
-                        );
-                        match self.handle_device_added(address).await {
-                            Ok(_) => {
-                                span.record("otel.status_code", "OK");
-                            }
-                            Err(err) => {
-                                span.record("otel.status_code", "ERROR");
-                                span.record("error.message", err.to_string());
-                                span.record("error.stacktrace", format!("{err:?}"));
-                            }
+        while let Some(event) = events.next().await {
+            match event {
+                AdapterEvent::DeviceAdded(address) => {
+                    let span = tracing::info_span!(
+                        parent: None,
+                        "device-added",
+                        device.address = address.to_string(),
+                        device.name = Empty,
+                        otel.status_code = Empty,
+                        error.message = Empty,
+                        error.stacktrace = Empty,
+                    );
+                    match self.handle_device_added(address).await {
+                        Ok(_) => {
+                            span.record("otel.status_code", "OK");
                         }
-                        //
+                        Err(err) => {
+                            span.record("otel.status_code", "ERROR");
+                            span.record("error.message", err.to_string());
+                            span.record("error.stacktrace", format!("{err:?}"));
+                        }
                     }
-                    AdapterEvent::DeviceRemoved(address) => {
-                        tracing::debug!(message = "device removed", address = %address);
-                    }
-                    AdapterEvent::PropertyChanged(property) => {
-                        tracing::debug!(message = "property changed", property = ?property);
-                    }
+                    //
                 }
-            } else {
-                break;
+                AdapterEvent::DeviceRemoved(address) => {
+                    tracing::debug!(message = "device removed", address = %address);
+                }
+                AdapterEvent::PropertyChanged(property) => {
+                    tracing::debug!(message = "property changed", property = ?property);
+                }
             }
         }
         tracing::info!("stopped reader");
@@ -300,7 +296,14 @@ impl Runner {
 
     async fn scan_forever(&self) -> anyhow::Result<()> {
         while !self.cancel.is_cancelled() {
-            self.scan().await?;
+            tokio::select! {
+                res = self.scan() => {
+                    res?;
+                }
+                _ = self.cancel.cancelled() => {
+                    tracing::info!("stop scanning");
+                }
+            }
         }
         Ok(())
     }

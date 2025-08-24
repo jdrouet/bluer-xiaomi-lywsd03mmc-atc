@@ -10,4 +10,5 @@ run-devenv: build-devenv
         -v $(pwd)/.gitignore:/code/.gitignore \
         -v $(pwd)/Cargo.toml:/code/Cargo.toml \
         -v $(pwd)/target/devenv:/code/target \
+        -v $(pwd)/systemd:/code/systemd \
         myhomelab-devenv

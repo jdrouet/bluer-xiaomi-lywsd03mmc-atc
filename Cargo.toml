@@ -34,6 +34,9 @@ depends = "$auto"
 section = "utility"
 priority = "optional"
 
+maintainer-scripts = "systemd/"
+
 [package.metadata.deb.systemd-units]
 enable = true
+start = true
 restart-after-upgrade = true
