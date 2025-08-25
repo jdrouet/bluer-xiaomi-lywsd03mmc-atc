@@ -8,7 +8,7 @@ Type=simple
 ExecStart=/usr/bin/bluer-xiaomi-lywsd03mmc-atc
 Restart=on-failure
 RestartSec=5
-Environment=RUST_LOG=debug
+EnvironmentFile=-/etc/default/bluer-xiaomi-lywsd03mmc-atc
 
 [Install]
 WantedBy=multi-user.target

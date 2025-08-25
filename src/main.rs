@@ -1,13 +1,15 @@
-use std::collections::HashSet;
-
 use anyhow::Context;
 use bluer::{AdapterEvent, Address, DiscoveryFilter};
-use opentelemetry::{InstrumentationScope, KeyValue, metrics::Gauge, trace::TracerProvider};
+use opentelemetry::{
+    InstrumentationScope, KeyValue,
+    metrics::{Counter, Gauge},
+    trace::TracerProvider,
+};
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{Resource, trace::BatchSpanProcessor};
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
-use tracing::{Span, field::Empty};
+use tracing::Span;
 use tracing_opentelemetry::OpenTelemetryLayer;
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -178,6 +180,7 @@ async fn shutdown_signal(token: CancellationToken) {
 struct Runner {
     adapter: bluer::Adapter,
     cancel: CancellationToken,
+    event_count: Counter<u64>,
     temperature: Gauge<f64>,
     humidity: Gauge<f64>,
     battery: Gauge<f64>,
@@ -198,6 +201,10 @@ impl Runner {
         Ok(Self {
             adapter,
             cancel: CancellationToken::new(),
+            event_count: meter
+                .u64_counter("system.bluetooth.event")
+                .with_description("Number of received events")
+                .build(),
             temperature: meter
                 .f64_gauge("measurement.temperature")
                 .with_unit("degree celcius")
@@ -240,7 +247,10 @@ impl Runner {
                     self.battery.record(value, &attributes);
                 }
             } else {
-                tracing::debug!("incompatible device");
+                tracing::debug!(
+                    message = "incompatible device",
+                    address = %address,
+                );
             }
         }
         Ok(())
@@ -250,8 +260,8 @@ impl Runner {
         tracing::info!("starting reader");
         self.adapter
             .set_discovery_filter(DiscoveryFilter {
-                uuids: HashSet::from_iter([SERVICE_ID]),
-                transport: bluer::DiscoveryTransport::Le,
+                // uuids: HashSet::from_iter([SERVICE_ID]),
+                // transport: bluer::DiscoveryTransport::Auto,
                 ..Default::default()
             })
             .await
@@ -259,26 +269,25 @@ impl Runner {
         tracing::info!("preparing reader");
         let mut events = self.adapter.discover_devices_with_changes().await?;
         while let Some(event) = events.next().await {
+            self.event_count.add(
+                1,
+                &[KeyValue::new(
+                    "kind",
+                    match event {
+                        AdapterEvent::DeviceAdded(_) => "device-added",
+                        AdapterEvent::DeviceRemoved(_) => "device-removed",
+                        AdapterEvent::PropertyChanged(_) => "property-changed",
+                    },
+                )],
+            );
             match event {
                 AdapterEvent::DeviceAdded(address) => {
-                    let span = tracing::info_span!(
-                        parent: None,
-                        "device-added",
-                        device.address = address.to_string(),
-                        device.name = Empty,
-                        otel.status_code = Empty,
-                        error.message = Empty,
-                        error.stacktrace = Empty,
-                    );
-                    match self.handle_device_added(address).await {
-                        Ok(_) => {
-                            span.record("otel.status_code", "OK");
-                        }
-                        Err(err) => {
-                            span.record("otel.status_code", "ERROR");
-                            span.record("error.message", err.to_string());
-                            span.record("error.stacktrace", format!("{err:?}"));
-                        }
+                    if let Err(err) = self.handle_device_added(address).await {
+                        tracing::warn!(
+                            message = "unable to handle device",
+                            address = %address,
+                            error = ?err,
+                        );
                     }
                     //
                 }
